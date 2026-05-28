@@ -429,7 +429,13 @@ createApp({
             for (let file of imgFiles) {
                 const pathParts = file.webkitRelativePath.split('/');
                 const folderName = pathParts.length > 1 ? pathParts[0] : '默认文件夹';
-                const birdName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+
+                // 1. 先去掉文件后缀名 (.jpg, .png 等)
+                let rawName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+
+                // 2. 🌟 智能名称净化正则：去除结尾的数字和各种分隔符、括号
+                // 匹配模式：结尾的 _ - 空格 + 纯数字，或者被 () （） [] 【】 包裹的数字
+                const birdName = rawName.replace(/[-_\s]*(?:\(\d+\)|（\d+）|\[\d+\]|【\d+】|\d+)\s*$/, '').trim();
 
                 try {
                     const gps = await exifr.gps(file);
