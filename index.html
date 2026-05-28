@@ -158,7 +158,7 @@
                 </div>
             </div>
             <div v-if="Object.keys(folders).length === 0" style="text-align: center; color: #999; font-size: 13px; margin-top: 20px;">
-                暂无数据，请加载包含图片或数据(.json)的文件夹。
+                暂无数据，可自动加载网上的 data.json
             </div>
         </div>
     </div>
@@ -174,7 +174,7 @@
                 <label style="color:#1890ff"><input type="radio" value="satellite" v-model="settings.baseMap"> 🛰️ 卫星图</label>
                 <label style="color:#1890ff"><input type="radio" value="road" v-model="settings.baseMap"> 🗺️ 标准图</label>
                 <div class="divider"></div>
-                <!-- 复选框区，不再有分割线 -->
+                <!-- 复选框区 -->
                 <label><input type="checkbox" v-model="settings.showRoads"> 🛣️ 显示路网</label>
                 <label><input type="checkbox" :checked="isLocating" @change="toggleLocation"> 🎯 实时定位</label>
                 <label><input type="checkbox" v-model="settings.enableDrag"> ✋ 手动移位</label>
@@ -235,7 +235,7 @@ createApp({
             folders: {}, 
             activeFolder: null,
             isSidebarOpen: true,
-            isSettingsOpen: false, // 默认收起右上角面板
+            isSettingsOpen: false, 
             currentZoom: 5,
             iconBird: BIRD_SVG_URI,
             iconPlace: PLACE_SVG_URI,
@@ -245,7 +245,7 @@ createApp({
                 showImage: false,
                 iconOnly: false,
                 autoOffset: false,
-                enableDrag: false // 手动移位开关，默认关闭
+                enableDrag: false 
             },
             
             addMode: false,
@@ -273,8 +273,42 @@ createApp({
         if (window.innerWidth <= 768) { this.isSidebarOpen = false; }
         this.initMap();
         this.loadData();
+        // 🌟 网页一打开，立刻静默加载云端的 data.json
+        this.fetchDefaultData();
     },
     methods: {
+        // 🌟 新增：自动从 GitHub 服务器拉取 data.json
+        async fetchDefaultData() {
+            try {
+                // 加时间戳防止缓存
+                const response = await fetch('./data.json?t=' + new Date().getTime());
+                if (response.ok) {
+                    const imported = await response.json();
+                    let loadedCount = 0;
+                    for (let folder in imported) {
+                        imported[folder].forEach(b => {
+                            b.type = b.type || 'bird'; 
+                            this.addBirdToFolder(folder, b);
+                            loadedCount++;
+                        });
+                    }
+                    if (loadedCount > 0) {
+                        this.saveData();
+                        this.renderMarkers();
+                        // 自动聚焦到导入的第一个文件夹
+                        const firstFolder = Object.keys(imported)[0];
+                        if (firstFolder && !this.activeFolder) {
+                            this.activeFolder = firstFolder;
+                            this.focusFolder(firstFolder);
+                        }
+                    }
+                }
+            } catch(e) {
+                // 找不到文件或没传文件，静默失败即可
+                console.log("未检测到云端 data.json，跳过自动加载。");
+            }
+        },
+
         initMap() {
             this._map = L.map('map', { zoomControl: false }).setView([35.86166, 104.195397], 5);
             this.currentZoom = this._map.getZoom();
