@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>观鸟地图标记工具 (CBBS风格)</title>
+    
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exifr/dist/full.umd.js"></script>
+
+    <style>
+        :root { --primary: #1890ff; --bg: #f3f4f6; --text: #1f2937; }
+        body, html { margin: 0; padding: 0; height: 100%; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; }
+        #app { display: flex; height: 100vh; width: 100vw; }
+        
+        .sidebar { width: 350px; flex-shrink: 0; background: #fff; box-shadow: 2px 0 8px rgba(0,0,0,0.15); z-index: 1000; position: relative; display: flex; flex-direction: column; transition: margin-left 0.3s ease; box-sizing: border-box; }
+        .sidebar.collapsed { margin-left: -350px; }
+        .sidebar-header { padding: 20px 20px 10px 20px; color: #333; display: flex; align-items: center; gap: 6px; box-sizing: border-box;}
+        .sidebar-header h3 { margin: 0; font-size: 18px; display: flex; align-items: center; }
+        .sidebar-content { flex: 1; overflow-y: auto; padding: 0 20px 20px 20px; box-sizing: border-box; }
+        
+        .sidebar-toggle {
+            position: absolute; right: -28px; top: 85%; transform: translateY(-50%);
+            width: 28px; height: 60px; background: #fff; border: 1px solid #ddd;
+            border-left: none; border-radius: 0 8px 8px 0; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 3px 0 5px rgba(0,0,0,0.1); color: #666; font-size: 14px; transition: all 0.3s ease;
+        }
+        .sidebar-toggle:hover { background: #f9f9f9; color: var(--primary); }
+        
+        .map-container { flex: 1; height: 100%; position: relative; background: #f0f0f0;}
+        #map { width: 100%; height: 100%; }
+        
+        .control-group { margin-bottom: 15px; padding: 12px; background: var(--bg); border-radius: 8px; border: 1px solid #e5e7eb; box-sizing: border-box; width: 100%;}
+        .btn { display: inline-block; padding: 10px 12px; background: var(--primary); color: white; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; width: 100%; text-align: center; margin-bottom: 8px; font-size: 14px; transition: 0.3s; box-sizing: border-box;}
+        .btn:hover { background: #40a9ff; }
+        .btn-danger { background: #ff4d4f; }
+        .btn-danger:hover { background: #ff7875; }
+        .btn-small { padding: 4px 8px; font-size: 12px; width: auto; margin: 2px; }
+        
+        .folder-item { background: white; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 10px; overflow: hidden; }
+        .folder-title { padding: 10px; background: #f8fafc; font-weight: bold; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 14px; }
+        .folder-title:hover { background: #e6f7ff; }
+        .bird-list { padding: 10px; }
+        .bird-item { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px dashed #eee; font-size: 13px; }
+        
+        .custom-leaflet-icon { overflow: visible !important; }
+        .bird-marker { position: relative; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; }
+        .bird-marker .icon-container { width: 30px; height: 30px; position: relative; z-index: 2; filter: drop-shadow(0 2px 3px rgba(0,0,0,0.3)); flex-shrink: 0; }
+        
+        .bird-marker .label-box-transparent {
+            position: absolute; background: transparent; border: none; font-size: 14px; font-weight: 900; color: #1e3a8a;
+            text-shadow: 1px 1px 2px #fff, -1px -1px 2px #fff, 1px -1px 2px #fff, -1px 1px 2px #fff; pointer-events: none; z-index: 3;
+        }
+
+        .layout-vertical .label-box-transparent { width: 1.2em; white-space: normal; word-wrap: break-word; word-break: break-all; line-height: 1.15; text-align: center; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; }
+        .layout-horizontal .label-box-transparent { white-space: nowrap; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 6px; }
+
+        .bird-marker img.thumbnail { width: 40px; height: 40px; object-fit: cover; border-radius: 50%; border: 2px solid white; box-shadow: 0 2px 4px rgba(0,0,0,0.3); z-index: 4; position: absolute; }
+        .layout-vertical img.thumbnail { bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 4px; }
+        .layout-horizontal img.thumbnail { right: 100%; top: 50%; transform: translateY(-50%); margin-right: 6px; }
+
+        .edit-popup { width: 180px; max-width: 200px; font-family: sans-serif; }
+        .edit-popup input[type="text"] { width: 100%; padding: 6px; margin-bottom: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        .edit-popup .radio-group { font-size: 13px; color: #444; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px;}
+        .edit-popup label { cursor: pointer; }
+        
+        .leaflet-control-zoom { display: none !important; }
+        
+        .top-right-panel {
+            position: absolute; top: 15px; right: 15px; z-index: 1000;
+            background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15); border-radius: 8px; overflow: hidden; 
+            width: auto; min-width: 120px; white-space: nowrap; transition: 0.3s;
+        }
+        .panel-header { background: rgba(255,255,255,0.5); padding: 6px 10px; font-weight: bold; font-size: 12px; color: #1890ff; cursor: pointer; text-align: center; border-bottom: 1px solid rgba(0,0,0,0.05); }
+        .panel-content { padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #333; }
+        .panel-content label { display: flex; align-items: center; cursor: pointer; font-weight: bold; }
+        .panel-content input[type="radio"], .panel-content input[type="checkbox"] { margin: 0 6px 0 0; width: 13px; height: 13px; flex-shrink: 0;}
+        .divider { height: 1px; background: rgba(0,0,0,0.1); margin: 2px 0; }
+
+        #custom-map-tools { background: rgba(255, 255, 255, 0.3); border-radius: 8px; padding: 12px 8px; }
+        #zoom-slider { -webkit-appearance: slider-vertical; writing-mode: bt-lr; width: 6px; height: 140px; cursor: pointer; outline: none; background: #ddd; border-radius: 4px; }
+        #zoom-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; background: #fff; border: 2px solid #1890ff; border-radius: 50%; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,0.3); }
+
+        .pulse-text { animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+
+        @media (max-width: 768px) {
+            .sidebar { position: absolute; width: 85%; max-width: 320px; height: 100%; margin-left: 0; transition: transform 0.3s ease; }
+            .sidebar.collapsed { margin-left: 0; transform: translateX(-100%); }
+            .sidebar-toggle { right: -30px; width: 30px; height: 60px; font-size: 14px; }
+        }
+    </style>
+</head>
+<body>
+<div id="app">
+    <div class="sidebar" :class="{ 'collapsed': !isSidebarOpen }">
+        <button class="sidebar-toggle" @click="isSidebarOpen = !isSidebarOpen" title="收起/展开面板">
+            {{ isSidebarOpen ? '◀' : '▶' }}
+        </button>
+        
+        <div class="sidebar-header">
+            <h3>观鸟地图标记工具 <img :src="iconBird" style="width:20px; height:20px; margin-left:8px;"></h3>
+        </div>
+        
+        <div class="sidebar-content">
+            <div class="control-group">
+                <label class="btn">
+                    📂 加载鸟类图片/数据文件夹
+                    <input type="file" webkitdirectory directory multiple @change="handleFileUpload" style="display: none;">
+                </label>
+                <div style="display: flex; gap: 8px; margin-top: 5px;">
+                    <button class="btn" style="margin: 0;" @click="exportData">导出数据</button>
+                    <label class="btn" style="margin: 0; background: #52c41a;">
+                        导入数据
+                        <input type="file" accept=".json" @change="importData" style="display: none;">
+                    </label>
+                </div>
+                
+                <div style="margin-top: 15px; border-top: 1px dashed #ccc; padding-top: 15px; display: flex; gap: 8px;">
+                    <button class="btn" :style="{background: (addMode && addModeType==='bird') ? '#ff4d4f' : '#8b5cf6'}" @click="toggleAddMode('bird')" style="margin: 0; font-size:12px;">
+                        {{ (addMode && addModeType==='bird') ? '取消添加' : '📍 添鸟点' }}
+                    </button>
+                    <button class="btn" :style="{background: (addMode && addModeType==='place') ? '#ff4d4f' : '#fa8c16'}" @click="toggleAddMode('place')" style="margin: 0; font-size:12px;">
+                        {{ (addMode && addModeType==='place') ? '取消添加' : '🏠 添地点' }}
+                    </button>
+                </div>
+
+                <div v-if="addMode && addModeType === 'assign'" class="pulse-text" style="margin-top:10px; font-size:13px; color:#ff4d4f; font-weight:bold; text-align:center; padding: 8px; background: #fff1f0; border: 1px solid #ffa39e; border-radius: 4px; cursor: pointer;" @click="cancelAssign">
+                    请在地图上点击以设定 "{{ assigningBirdName }}" 的位置<br>(点击此处取消)
+                </div>
+                
+                <div v-if="addMode && (addModeType==='bird' || addModeType==='place')" style="margin-top:8px; font-size:12px; color:#666; text-align:center;">
+                    当前将添加至：<b>{{ activeFolder || '手动添加' }}</b>
+                </div>
+            </div>
+
+            <div v-for="(birds, folderName) in folders" :key="folderName" class="folder-item">
+                <div class="folder-title" @click="focusFolder(folderName)">
+                    <span>📁 {{ folderName }} ({{ birds.length }})</span>
+                    <button class="btn-small btn-danger" @click.stop="deleteFolder(folderName)">删除</button>
+                </div>
+                <div class="bird-list" v-show="activeFolder === folderName">
+                    <div v-for="(bird, index) in birds" :key="bird.id" class="bird-item">
+                        <span style="cursor:pointer; font-weight:bold; flex:1; display:flex; align-items:center; gap:5px;" :style="{color: bird.lng===null ? '#999' : 'var(--primary)'}" @click="focusBird(bird)">
+                            <img :src="bird.type === 'place' ? iconPlace : iconBird" style="width:16px; height:16px;">
+                            {{ bird.name }}
+                            <span v-if="bird.lng === null" style="color:#ff4d4f; font-size:11px; margin-left:2px;">(无定位)</span>
+                        </span>
+                        <div style="display: flex; gap: 4px;">
+                            <button v-if="bird.lng === null" class="btn-small" style="background:#fa8c16; color:white; border:none; border-radius:3px; cursor:pointer;" @click="startAssign(folderName, bird.id)">📍定点</button>
+                            <button class="btn-small btn-danger" style="border:none; border-radius:3px;" @click="deleteBird(folderName, index)">×</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div v-if="Object.keys(folders).length === 0" style="text-align: center; color: #999; font-size: 13px; margin-top: 20px;">
+                暂无数据，请加载包含图片或数据(.json)的文件夹。
+            </div>
+        </div>
+    </div>
+
+    <div class="map-container">
+        <!-- 右上角设置面板 -->
+        <div class="top-right-panel">
+            <div class="panel-header" @click="isSettingsOpen = !isSettingsOpen">
+                {{ isSettingsOpen ? '▲ 收起选项' : '▼ 展开选项' }}
+            </div>
+            <div class="panel-content" v-show="isSettingsOpen">
+                <!-- 底图区 -->
+                <label style="color:#1890ff"><input type="radio" value="satellite" v-model="settings.baseMap"> 🛰️ 卫星图</label>
+                <label style="color:#1890ff"><input type="radio" value="road" v-model="settings.baseMap"> 🗺️ 标准图</label>
+                <div class="divider"></div>
+                <!-- 复选框区，不再有分割线 -->
+                <label><input type="checkbox" v-model="settings.showRoads"> 🛣️ 显示路网</label>
+                <label><input type="checkbox" :checked="isLocating" @change="toggleLocation"> 🎯 实时定位</label>
+                <label><input type="checkbox" v-model="settings.enableDrag"> ✋ 手动移位</label>
+                <label><input type="checkbox" v-model="settings.autoOffset"> 🔀 防重叠微调</label>
+                <label><input type="checkbox" v-model="settings.showImage"> 🖼️ 缩略图预览</label>
+                <label style="display: flex; align-items: center;">
+                    <input type="checkbox" v-model="settings.iconOnly"> 
+                    <img :src="iconBird" style="width:14px; height:14px; margin:0 4px; vertical-align:middle;"> 仅看图标
+                </label>
+            </div>
+        </div>
+
+        <div id="custom-map-tools" style="position:absolute; right:15px; top:50%; transform:translateY(-50%); z-index:1000; display:flex; flex-direction:column; align-items:center;">
+            <input type="range" id="zoom-slider" min="4" max="18" step="0.1" v-model="currentZoom" @input="changeZoom" title="拖动缩放">
+            <div title="开启/关闭实时定位" @click="toggleLocation" :style="{background: isLocating ? '#e6f7ff' : 'rgba(255,255,255,0.9)'}" style="margin-top:15px; cursor:pointer; font-size:18px; width:34px; height:34px; color:#333; border: 2px solid #ccc; border-radius:50%; display:flex; align-items:center; justify-content:center; transition:0.3s; box-shadow: 0 2px 4px rgba(0,0,0,0.2);">🎯</div>
+        </div>
+
+        <div id="map"></div>
+    </div>
+</div>
+
+<script>
+const PI = Math.PI, a = 6378245.0, ee = 0.00669342162296594323;
+function transformLat(x, y) {
+    let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(y * PI) + 40.0 * Math.sin(y / 3.0 * PI)) * 2.0 / 3.0;
+    ret += (160.0 * Math.sin(y / 12.0 * PI) + 320 * Math.sin(y * PI / 30.0)) * 2.0 / 3.0; return ret;
+}
+function transformLon(x, y) {
+    let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(x * PI) + 40.0 * Math.sin(x / 3.0 * PI)) * 2.0 / 3.0;
+    ret += (150.0 * Math.sin(x / 12.0 * PI) + 300.0 * Math.sin(x / 30.0 * PI)) * 2.0 / 3.0; return ret;
+}
+function wgs84togcj02(lng, lat) {
+    let dlat = transformLat(lng - 105.0, lat - 35.0); let dlng = transformLon(lng - 105.0, lat - 35.0);
+    let radlat = lat / 180.0 * PI, magic = Math.sin(radlat);
+    magic = 1 - ee * magic * magic; let sqrtmagic = Math.sqrt(magic);
+    dlat = (dlat * 180.0) / ((a * (1 - ee)) / (magic * sqrtmagic) * PI);
+    dlng = (dlng * 180.0) / (a / sqrtmagic * Math.cos(radlat) * PI);
+    return [lng + dlng, lat + dlat];
+}
+function gcj02towgs84(lng, lat) {
+    let coord = wgs84togcj02(lng, lat); return [lng - (coord[0] - lng), lat - (coord[1] - lat)];
+}
+function uuid() { return Math.random().toString(36).substr(2, 9); }
+
+const BIRD_SVG_URI = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cellipse cx='50' cy='95' rx='20' ry='5' fill='rgba(0,0,0,0.2)'/%3E%3Cpath d='M 50 10 C 20 10 10 40 10 60 C 10 80 30 90 50 90 C 70 90 90 80 90 60 C 90 40 80 10 50 10 Z' fill='%2387CEEB'/%3E%3Cpath d='M 50 45 C 30 45 20 60 20 75 C 20 85 35 90 50 90 C 65 90 80 85 80 75 C 80 60 70 45 50 45 Z' fill='%23FFFFFF'/%3E%3Ccircle cx='35' cy='45' r='4' fill='%23333333'/%3E%3Ccircle cx='65' cy='45' r='4' fill='%23333333'/%3E%3Cellipse cx='25' cy='52' rx='4' ry='2' fill='%23FFB6C1'/%3E%3Cellipse cx='75' cy='52' rx='4' ry='2' fill='%23FFB6C1'/%3E%3Cpath d='M 45 50 L 55 50 L 50 58 Z' fill='%23FFA500'/%3E%3Cpath d='M 15 50 C 5 50 5 70 15 65 Z' fill='%235CACEE'/%3E%3Cpath d='M 85 50 C 95 50 95 70 85 65 Z' fill='%235CACEE'/%3E%3C/svg%3E";
+const PLACE_SVG_URI = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cellipse cx='50' cy='90' rx='25' ry='6' fill='rgba(0,0,0,0.2)'/%3E%3Cpath d='M 15 45 L 50 15 L 85 45 L 75 45 L 75 85 L 25 85 L 25 45 Z' fill='%2387CEEB' stroke='%23FFF' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M 25 45 L 50 23 L 75 45 L 75 85 L 25 85 Z' fill='%23FFFFFF'/%3E%3Crect x='40' y='55' width='20' height='30' rx='3' fill='%23FFA500'/%3E%3Ccircle cx='55' cy='70' r='2.5' fill='%23333'/%3E%3Ccircle cx='50' cy='35' r='6' fill='%2387CEEB'/%3E%3C/svg%3E";
+const LOCATION_BIRD_URI = "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cellipse cx='50' cy='95' rx='20' ry='5' fill='rgba(0,0,0,0.2)'/%3E%3Cpath d='M 45 20 Q 30 10 20 15' fill='none' stroke='%23333' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='20' cy='15' r='3' fill='%23FFD700'/%3E%3Cpath d='M 50 20 Q 50 5 50 2' fill='none' stroke='%23333' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='50' cy='2' r='3' fill='%23FFD700'/%3E%3Cpath d='M 55 20 Q 70 10 80 15' fill='none' stroke='%23333' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='80' cy='15' r='3' fill='%23FFD700'/%3E%3Cpath d='M 50 20 C 20 20 10 40 10 60 C 10 80 30 90 50 90 C 70 90 90 80 90 60 C 90 40 80 20 50 20 Z' fill='%23FF9AA2'/%3E%3Cpath d='M 50 45 C 30 45 20 60 20 75 C 20 85 35 90 50 90 C 65 90 80 85 80 75 C 80 60 70 45 50 45 Z' fill='%23FFFFFF'/%3E%3Ccircle cx='35' cy='45' r='4' fill='%23333333'/%3E%3Ccircle cx='65' cy='45' r='4' fill='%23333333'/%3E%3Cellipse cx='25' cy='52' rx='5' ry='3' fill='%23FF7F50'/%3E%3Cellipse cx='75' cy='52' rx='5' ry='3' fill='%23FF7F50'/%3E%3Cpath d='M 45 50 L 55 50 L 50 58 Z' fill='%23FFA500'/%3E%3Cpath d='M 15 50 C 5 50 5 70 15 65 Z' fill='%23FF7A85'/%3E%3Cpath d='M 85 50 C 95 50 95 70 85 65 Z' fill='%23FF7A85'/%3E%3C/svg%3E";
+
+const { createApp } = Vue;
+
+createApp({
+    data() {
+        return {
+            folders: {}, 
+            activeFolder: null,
+            isSidebarOpen: true,
+            isSettingsOpen: false, // 默认收起右上角面板
+            currentZoom: 5,
+            iconBird: BIRD_SVG_URI,
+            iconPlace: PLACE_SVG_URI,
+            settings: {
+                baseMap: 'satellite',
+                showRoads: true,
+                showImage: false,
+                iconOnly: false,
+                autoOffset: false,
+                enableDrag: false // 手动移位开关，默认关闭
+            },
+            
+            addMode: false,
+            addModeType: null, 
+            assigningBird: null, 
+            assigningBirdName: '',
+            imageUrls: {}, 
+            
+            isLocating: false,
+            renderHeading: 0,
+            targetHeading: 0,
+            isCompassActive: false,
+            lastCompassTime: 0
+        }
+    },
+    watch: {
+        folders: { deep: true, handler() { this.saveData(); this.renderMarkers(); } },
+        settings: { deep: true, handler() { this.updateLayers(); this.renderMarkers(); } }
+    },
+    created() {
+        this._map = null; this._markersLayer = null; this._locationMarker = null;
+        this._layers = {}; this._watchId = null; this._animId = null;
+    },
+    mounted() {
+        if (window.innerWidth <= 768) { this.isSidebarOpen = false; }
+        this.initMap();
+        this.loadData();
+    },
+    methods: {
+        initMap() {
+            this._map = L.map('map', { zoomControl: false }).setView([35.86166, 104.195397], 5);
+            this.currentZoom = this._map.getZoom();
+            
+            this._layers.satellite = L.tileLayer('https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', { maxZoom: 18 });
+            this._layers.road = L.tileLayer('https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}', { maxZoom: 18 });
+            this._layers.labels = L.tileLayer('https://webst01.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}', { maxZoom: 18 });
+
+            this._markersLayer = L.layerGroup().addTo(this._map);
+            this.updateLayers();
+
+            this._map.on('zoomend', () => { this.currentZoom = this._map.getZoom(); });
+            this._map.on('click', (e) => {
+                if (this.addMode) {
+                    const raw = gcj02towgs84(e.latlng.lng, e.latlng.lat);
+                    
+                    if (this.addModeType === 'bird' || this.addModeType === 'place') {
+                        const name = prompt(`请输入新增${this.addModeType === 'bird' ? '鸟种' : '地点'}名称：`);
+                        if (name) {
+                            const targetFolder = this.activeFolder || "手动添加";
+                            this.addBirdToFolder(targetFolder, {
+                                id: uuid(), name: name, layoutOverride: null, type: this.addModeType,
+                                rawLng: raw[0], rawLat: raw[1], lng: e.latlng.lng, lat: e.latlng.lat
+                            });
+                            this.saveData(); this.renderMarkers();
+                        }
+                    } else if (this.addModeType === 'assign' && this.assigningBird) {
+                        const folder = this.folders[this.assigningBird.folderName];
+                        if (folder) {
+                            const bird = folder.find(b => b.id === this.assigningBird.birdId);
+                            if (bird) {
+                                bird.lng = e.latlng.lng; bird.lat = e.latlng.lat;
+                                bird.rawLng = raw[0]; bird.rawLat = raw[1];
+                                this.saveData(); this.renderMarkers();
+                            }
+                        }
+                        this.cancelAssign();
+                    }
+                }
+            });
+        },
+
+        updateLayers() {
+            if(!this._map) return;
+            if (this.settings.baseMap === 'satellite') {
+                if(!this._map.hasLayer(this._layers.satellite)) this._map.addLayer(this._layers.satellite);
+                if(this._map.hasLayer(this._layers.road)) this._map.removeLayer(this._layers.road);
+            } else {
+                if(!this._map.hasLayer(this._layers.road)) this._map.addLayer(this._layers.road);
+                if(this._map.hasLayer(this._layers.satellite)) this._map.removeLayer(this._layers.satellite);
+            }
+            this._layers.labels.setZIndex(10);
+            if (this.settings.showRoads) {
+                if(!this._map.hasLayer(this._layers.labels)) this._map.addLayer(this._layers.labels);
+            } else {
+                if(this._map.hasLayer(this._layers.labels)) this._map.removeLayer(this._layers.labels);
+            }
+        },
+        changeZoom() { if (this._map) this._map.setZoom(this.currentZoom); },
+        
+        toggleAddMode(type) {
+            if (this.addMode && this.addModeType === type) {
+                this.addMode = false; this.addModeType = null;
+            } else {
+                this.addMode = true; this.addModeType = type; this.assigningBird = null;
+                if(window.innerWidth <= 768) this.isSidebarOpen = false;
+            }
+        },
+        startAssign(folderName, birdId) {
+            this.addMode = true; this.addModeType = 'assign'; this.assigningBird = { folderName, birdId };
+            const bird = this.folders[folderName].find(b => b.id === birdId);
+            this.assigningBirdName = bird ? bird.name : '';
+            if(window.innerWidth <= 768) this.isSidebarOpen = false;
+        },
+        cancelAssign() {
+            this.addMode = false; this.addModeType = null; this.assigningBird = null;
+        },
+
+        async handleFileUpload(event) {
+            const files = event.target.files;
+            if (!files.length) return;
+            if (window.innerWidth <= 768) this.isSidebarOpen = false;
+
+            const jsonFiles = Array.from(files).filter(f => f.name.endsWith('.json'));
+            const imgFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+
+            for (let file of jsonFiles) {
+                try {
+                    const text = await file.text();
+                    const imported = JSON.parse(text);
+                    for (let folder in imported) imported[folder].forEach(b => {
+                        b.type = b.type || 'bird';
+                        this.addBirdToFolder(folder, b);
+                    });
+                } catch (e) {}
+            }
+
+            for (let file of imgFiles) {
+                const pathParts = file.webkitRelativePath.split('/');
+                const folderName = pathParts.length > 1 ? pathParts[0] : '默认文件夹';
+                const birdName = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
+
+                try {
+                    const gps = await exifr.gps(file);
+                    if (gps && gps.latitude && gps.longitude) {
+                        const gcj = wgs84togcj02(gps.longitude, gps.latitude);
+                        const birdData = {
+                            id: uuid(), name: birdName, layoutOverride: null, type: 'bird',
+                            rawLng: gps.longitude, rawLat: gps.latitude, lng: gcj[0], lat: gcj[1]
+                        };
+                        this.imageUrls[birdData.id] = URL.createObjectURL(file);
+                        this.addBirdToFolder(folderName, birdData);
+                    } else {
+                        const birdData = {
+                            id: uuid(), name: birdName, layoutOverride: null, type: 'bird',
+                            rawLng: null, rawLat: null, lng: null, lat: null
+                        };
+                        this.imageUrls[birdData.id] = URL.createObjectURL(file);
+                        this.addBirdToFolder(folderName, birdData);
+                    }
+                } catch (e) { 
+                    const birdData = {
+                        id: uuid(), name: birdName, layoutOverride: null, type: 'bird',
+                        rawLng: null, rawLat: null, lng: null, lat: null
+                    };
+                    this.imageUrls[birdData.id] = URL.createObjectURL(file);
+                    this.addBirdToFolder(folderName, birdData);
+                }
+            }
+            
+            this.activeFolder = files[0].webkitRelativePath.split('/')[0];
+            this.saveData(); 
+            this.renderMarkers();
+            this.focusFolder(this.activeFolder);
+        },
+
+        addBirdToFolder(folderName, birdData) {
+            let isDuplicate = false;
+            for (let fName in this.folders) {
+                const exists = this.folders[fName].find(b => {
+                    if (b.name !== birdData.name) return false;
+                    if (birdData.rawLng !== null && b.rawLng !== null) {
+                        return Math.abs(b.rawLng - birdData.rawLng) < 0.00001 && Math.abs(b.rawLat - birdData.rawLat) < 0.00001;
+                    }
+                    if (birdData.rawLng === null && b.rawLng === null) return true;
+                    return false;
+                });
+                if (exists) { isDuplicate = true; break; }
+            }
+            if (isDuplicate) return;
+
+            if (!this.folders[folderName]) this.folders[folderName] = [];
+            this.folders[folderName].push(birdData);
+        },
+
+        renderMarkers() {
+            if(!this._markersLayer) return;
+            this._markersLayer.clearLayers();
+            
+            let allBirds = [];
+            for (const folder in this.folders) {
+                allBirds = allBirds.concat(this.folders[folder].filter(b => b.lng !== null && b.lat !== null));
+            }
+            if(allBirds.length === 0) return;
+
+            if (this.settings.autoOffset) {
+                const threshold = 0.0005, groups = [];
+                allBirds.forEach(bird => {
+                    let added = false;
+                    for(let g of groups) {
+                        if (Math.abs(g.lng - bird.lng) < threshold && Math.abs(g.lat - bird.lat) < threshold) {
+                            g.birds.push(bird);
+                            const offset = g.birds.length * 0.00005;
+                            bird.displayLng = bird.lng + offset; bird.displayLat = bird.lat + offset;
+                            added = true; break;
+                        }
+                    }
+                    if(!added) { bird.displayLng = bird.lng; bird.displayLat = bird.lat; groups.push({ lng: bird.lng, lat: bird.lat, birds: [bird] }); }
+                });
+            } else {
+                allBirds.forEach(bird => { bird.displayLng = bird.lng; bird.displayLat = bird.lat; });
+            }
+
+            allBirds.forEach(bird => {
+                let finalLayout = 'layout-vertical'; 
+                if (allBirds.length > 1) {
+                    let nearestDist = Infinity, nearestBird = null;
+                    allBirds.forEach(b => {
+                        if (b.id !== bird.id) {
+                            let dist = Math.pow(b.lng - bird.lng, 2) + Math.pow(b.lat - bird.lat, 2);
+                            if(dist < nearestDist) { nearestDist = dist; nearestBird = b; }
+                        }
+                    });
+                    if (nearestBird) {
+                        let dx = Math.abs(nearestBird.lng - bird.lng), dy = Math.abs(nearestBird.lat - bird.lat);
+                        finalLayout = (dy > dx) ? 'layout-horizontal' : 'layout-vertical';
+                    }
+                }
+                
+                if (bird.layoutOverride === 'vertical') finalLayout = 'layout-vertical';
+                if (bird.layoutOverride === 'horizontal') finalLayout = 'layout-horizontal';
+
+                const imageUrl = this.imageUrls[bird.id] || '';
+                const imgHtml = (this.settings.showImage && imageUrl) ? `<img src="${imageUrl}" class="thumbnail" />` : '';
+                const textHtml = this.settings.iconOnly ? '' : `<div class="label-box-transparent">${bird.name}</div>`;
+                
+                const svgUri = bird.type === 'place' ? PLACE_SVG_URI : BIRD_SVG_URI;
+
+                const iconHtml = `
+                    <div class="bird-marker ${finalLayout}">
+                        ${imgHtml}
+                        <div class="icon-container"><img src="${svgUri}" style="width:30px; height:30px;"></div>
+                        ${textHtml}
+                    </div>
+                `;
+
+                const customIcon = L.divIcon({ html: iconHtml, className: 'custom-leaflet-icon', iconSize: [30, 30], iconAnchor: [15, 30] });
+                const marker = L.marker([bird.displayLat, bird.displayLng], { icon: customIcon, draggable: this.settings.enableDrag });
+
+                marker.on('dragend', (e) => {
+                    const newPos = e.target.getLatLng();
+                    bird.lng = newPos.lng; bird.lat = newPos.lat;
+                    this.saveData(); this.renderMarkers();
+                });
+
+                const amapViewUrl = `https://uri.amap.com/marker?position=${bird.lng},${bird.lat}&name=${encodeURIComponent(bird.name)}&src=mypage&callnative=1`;
+                const amapNavUrl = `https://uri.amap.com/navigation?to=${bird.lng},${bird.lat},${encodeURIComponent(bird.name)}&mode=car&src=mypage&callnative=1`;
+
+                marker.bindPopup(`
+                    <div class="edit-popup">
+                        <div style="font-weight:bold; color:#333; margin-bottom:8px;">编辑标注参数</div>
+                        <div style="display:flex; gap:6px;">
+                            <input type="text" id="edit-name-${bird.id}" value="${bird.name}" style="flex:1;" />
+                            <button class="btn btn-small btn-danger" onclick="window.deleteBirdMarker('${bird.id}')" style="margin:0; width:auto; padding:4px 8px; height:30px;">🗑️ 删除</button>
+                        </div>
+                        
+                        <div class="radio-group">
+                            <label><input type="radio" name="layout-${bird.id}" value="auto" ${!bird.layoutOverride ? 'checked' : ''} onchange="window.updateBirdLayout('${bird.id}', null)"> 🤖 智能排版</label>
+                            <label><input type="radio" name="layout-${bird.id}" value="vertical" ${bird.layoutOverride === 'vertical' ? 'checked' : ''} onchange="window.updateBirdLayout('${bird.id}', 'vertical')"> ↕️ 文字竖排</label>
+                            <label><input type="radio" name="layout-${bird.id}" value="horizontal" ${bird.layoutOverride === 'horizontal' ? 'checked' : ''} onchange="window.updateBirdLayout('${bird.id}', 'horizontal')"> ↔️ 文字横排</label>
+                        </div>
+                        
+                        <button class="btn btn-small" onclick="window.updateBirdName('${bird.id}')" style="margin:0; width:100%; padding:6px 0;">💾 保存名称修改</button>
+                        
+                        <div style="display:flex; flex-direction:column; gap:5px; margin-top:8px; padding-top:8px; border-top:1px dashed #ccc;">
+                            <button class="btn btn-small" onclick="window.resetBirdPosition('${bird.id}')" style="margin:0; width:100%; background:#52c41a; padding:6px 0;">🔄 复位原始坐标</button>
+                            <a href="${amapViewUrl}" target="_blank" class="btn btn-small" style="margin:0; text-align:center; background:#e6f7ff; color:#1890ff; border:1px solid #1890ff; text-decoration:none; width:100%; padding:6px 0; box-sizing:border-box;">🗺️ 在高德地图中查看</a>
+                            <a href="${amapNavUrl}" target="_blank" class="btn btn-small" style="margin:0; text-align:center; background:#1890ff; color:#fff; text-decoration:none; width:100%; padding:6px 0;">🚗 发起高德导航</a>
+                        </div>
+                    </div>
+                `);
+
+                marker.addTo(this._markersLayer);
+            });
+        },
+
+        setupGlobalFunctions() {
+            window.updateBirdName = (id) => {
+                const newName = document.getElementById(`edit-name-${id}`).value;
+                for (const folder in this.folders) {
+                    const bird = this.folders[folder].find(b => b.id === id);
+                    if (bird) { bird.name = newName; this.saveData(); this._map.closePopup(); break; }
+                }
+            };
+            window.updateBirdLayout = (id, layout) => {
+                for (const folder in this.folders) {
+                    const bird = this.folders[folder].find(b => b.id === id);
+                    if (bird) { bird.layoutOverride = layout; this.saveData(); this.renderMarkers(); break; }
+                }
+            };
+            window.deleteBirdMarker = (id) => {
+                if(!confirm("确定要删除此标注吗？")) return;
+                for (const folder in this.folders) {
+                    const index = this.folders[folder].findIndex(b => b.id === id);
+                    if (index !== -1) { 
+                        this.folders[folder].splice(index, 1);
+                        if (this.folders[folder].length === 0) delete this.folders[folder];
+                        this.saveData(); this._map.closePopup(); this.renderMarkers(); break; 
+                    }
+                }
+            };
+            window.resetBirdPosition = (id) => {
+                for (const folder in this.folders) {
+                    const bird = this.folders[folder].find(b => b.id === id);
+                    if (bird) { 
+                        if (bird.rawLng !== null && bird.rawLat !== null) {
+                            const gcj = wgs84togcj02(bird.rawLng, bird.rawLat);
+                            bird.lng = gcj[0]; bird.lat = gcj[1];
+                            this.saveData(); this.renderMarkers(); this._map.closePopup();
+                        } else {
+                            alert("该记录没有原始 GPS 信息，无法复位。");
+                        }
+                        break; 
+                    }
+                }
+            };
+        },
+
+        deleteFolder(folderName) {
+            if(confirm(`确定删除文件夹 "${folderName}" 的所有数据吗？`)) {
+                delete this.folders[folderName];
+                if(this.activeFolder === folderName) this.activeFolder = null;
+            }
+        },
+        deleteBird(folderName, index) {
+            this.folders[folderName].splice(index, 1);
+            if(this.folders[folderName].length === 0) delete this.folders[folderName];
+        },
+        focusFolder(folderName) {
+            this.activeFolder = this.activeFolder === folderName ? null : folderName;
+            if (this.activeFolder && this.folders[folderName].length > 0) {
+                const validBirds = this.folders[folderName].filter(b => b.lng !== null && b.lat !== null);
+                if (validBirds.length > 0) {
+                    const lats = validBirds.map(b => b.lat);
+                    const lngs = validBirds.map(b => b.lng);
+                    this._map.fitBounds([[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]], { padding: [50, 50] });
+                }
+                if(window.innerWidth <= 768) this.isSidebarOpen = false;
+            }
+        },
+        focusBird(bird) {
+            if (bird.lng === null) {
+                alert("该记录暂无坐标，请先点击旁边的 '📍定点' 按钮在地图上指定位置。");
+                return;
+            }
+            this._map.setView([bird.lat, bird.lng], 17);
+            if(window.innerWidth <= 768) this.isSidebarOpen = false;
+        },
+        
+        saveData() { localStorage.setItem('birdMapDataOpt', JSON.stringify(this.folders)); },
+        loadData() {
+            const saved = localStorage.getItem('birdMapDataOpt');
+            if (saved) { try { this.folders = JSON.parse(saved); } catch(e) {} }
+            this.setupGlobalFunctions();
+        },
+        exportData() {
+            const a = document.createElement('a');
+            a.href = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(this.folders));
+            a.download = "birding_map_data.json"; a.click();
+        },
+        importData(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const imported = JSON.parse(e.target.result);
+                    for(let folder in imported) imported[folder].forEach(b => {
+                        b.type = b.type || 'bird'; 
+                        this.addBirdToFolder(folder, b);
+                    });
+                } catch(err) {}
+            };
+            reader.readAsText(file);
+        },
+
+        getDirectionalBirdHtml(size) {
+            return `
+            <div style="position:relative; width:${size}px; height:${size}px;">
+                <div id="radar-sector" style="position:absolute; top:-35%; left:-35%; width:170%; height:170%; transform:rotate(${this.renderHeading}deg); z-index:1;">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+                        <circle cx="50" cy="50" r="45" fill="rgba(255,154,162,0.15)" stroke="#FF9AA2" stroke-width="2.5" stroke-dasharray="6,4"/>
+                        <path d="M 50 3 C 40 18 45 28 50 28 C 55 28 60 18 50 3 Z" fill="#FF4500" stroke="#FFF" stroke-width="1.5"/>
+                        <path d="M 50 28 L 50 18" fill="none" stroke="#FFF" stroke-width="1.5"/>
+                    </svg>
+                </div>
+                <img src="${LOCATION_BIRD_URI}" style="width:${size}px; height:${size}px; position:absolute; top:0; left:0; z-index:2; pointer-events:none;">
+            </div>`;
+        },
+        handleDeviceOrientation(event) {
+            const now = Date.now();
+            if (now - this.lastCompassTime < 150) return;
+            this.lastCompassTime = now;
+            let newHeading = null;
+            if (event.webkitCompassHeading !== undefined) newHeading = event.webkitCompassHeading;
+            else if (event.absolute === true && event.alpha !== null) newHeading = 360 - event.alpha;
+            if (newHeading !== null) {
+                this.isCompassActive = true;
+                let diff = newHeading - this.targetHeading;
+                if (diff > 180) diff -= 360; if (diff < -180) diff += 360;
+                if (Math.abs(diff) > 5) this.targetHeading = newHeading;
+            }
+        },
+        smoothCompassAnimation() {
+            if (this.isCompassActive && this.isLocating) {
+                let currentMod = this.renderHeading % 360;
+                if (currentMod < 0) currentMod += 360;
+                let diff = this.targetHeading - currentMod;
+                if (diff > 180) diff -= 360; if (diff < -180) diff += 360;
+                if (Math.abs(diff) > 0.5) {
+                    this.renderHeading += diff * 0.1;
+                    const radar = document.getElementById('radar-sector');
+                    if(radar) radar.style.transform = `rotate(${this.renderHeading}deg)`;
+                }
+            }
+            this._animId = requestAnimationFrame(this.smoothCompassAnimation);
+        },
+        toggleLocation() {
+            if (this.isLocating) {
+                this.isLocating = false;
+                navigator.geolocation.clearWatch(this._watchId);
+                if (this._locationMarker) { this._map.removeLayer(this._locationMarker); this._locationMarker = null; }
+                window.removeEventListener('deviceorientationabsolute', this.handleDeviceOrientation);
+                window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
+                cancelAnimationFrame(this._animId);
+            } else {
+                if (!navigator.geolocation) return alert("浏览器不支持定位");
+                this.isLocating = true;
+                if ('ondeviceorientationabsolute' in window) window.addEventListener("deviceorientationabsolute", this.handleDeviceOrientation, true);
+                else if (window.DeviceOrientationEvent) window.addEventListener("deviceorientation", this.handleDeviceOrientation, true);
+                this.smoothCompassAnimation();
+                this._watchId = navigator.geolocation.watchPosition((pos) => {
+                    const gcj = wgs84togcj02(pos.coords.longitude, pos.coords.latitude);
+                    if (!this._locationMarker) {
+                        const icon = L.divIcon({ html: this.getDirectionalBirdHtml(45), className: 'custom-leaflet-icon', iconSize: [45, 45], iconAnchor: [22.5, 45] });
+                        this._locationMarker = L.marker([gcj[1], gcj[0]], { icon, zIndexOffset: 1000 }).addTo(this._map);
+                        this._map.flyTo([gcj[1], gcj[0]], 16.5);
+                    } else { this._locationMarker.setLatLng([gcj[1], gcj[0]]); }
+                }, (err) => { console.warn(err); }, { enableHighAccuracy: true });
+            }
+        }
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
