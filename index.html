@@ -278,6 +278,7 @@ createApp({
     },
     methods: {
         // 🌟 新增：自动从 GitHub 服务器拉取 data.json
+        // 🌟 修改：自动从 GitHub 服务器拉取 data.json 并完美聚焦
         async fetchDefaultData() {
             try {
                 // 加时间戳防止缓存
@@ -287,7 +288,7 @@ createApp({
                     let loadedCount = 0;
                     for (let folder in imported) {
                         imported[folder].forEach(b => {
-                            b.type = b.type || 'bird'; 
+                            b.type = b.type || 'bird';
                             this.addBirdToFolder(folder, b);
                             loadedCount++;
                         });
@@ -295,11 +296,15 @@ createApp({
                     if (loadedCount > 0) {
                         this.saveData();
                         this.renderMarkers();
-                        // 自动聚焦到导入的第一个文件夹
+
+                        // 🌟 修复：完美自动展开并聚焦到第一个文件夹
                         const firstFolder = Object.keys(imported)[0];
-                        if (firstFolder && !this.activeFolder) {
-                            this.activeFolder = firstFolder;
-                            this.focusFolder(firstFolder);
+                        if (firstFolder) {
+                            // 加 300ms 延迟，确保 Vue 列表渲染完毕且地图容器尺寸就绪
+                            setTimeout(() => {
+                                this.activeFolder = null; // 先重置状态，防止触发 Toggle 收起逻辑
+                                this.focusFolder(firstFolder); // 执行展开和地图聚焦
+                            }, 300);
                         }
                     }
                 }
@@ -723,7 +728,7 @@ createApp({
                 this._watchId = navigator.geolocation.watchPosition((pos) => {
                     const gcj = wgs84togcj02(pos.coords.longitude, pos.coords.latitude);
                     if (!this._locationMarker) {
-                        const icon = L.divIcon({ html: this.getDirectionalBirdHtml(45), className: 'custom-leaflet-icon', iconSize: [45, 45], iconAnchor: [22.5, 45] });
+                        const icon = L.divIcon({ html: this.getDirectionalBirdHtml(36), className: 'custom-leaflet-icon', iconSize: [36, 36], iconAnchor: [18, 36] });
                         this._locationMarker = L.marker([gcj[1], gcj[0]], { icon, zIndexOffset: 1000 }).addTo(this._map);
                         this._map.flyTo([gcj[1], gcj[0]], 16.5);
                     } else { this._locationMarker.setLatLng([gcj[1], gcj[0]]); }
