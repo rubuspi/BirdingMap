@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>观鸟地图标记工具 (CBBS风格)</title>
+    <title>观鸟地图标记工具</title>
     
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -279,6 +279,7 @@ createApp({
     methods: {
         // 🌟 新增：自动从 GitHub 服务器拉取 data.json
         // 🌟 修改：自动从 GitHub 服务器拉取 data.json 并完美聚焦
+        // 🌟 自动从 GitHub 服务器拉取 data.json 并强制地图跳转
         async fetchDefaultData() {
             try {
                 // 加时间戳防止缓存
@@ -293,23 +294,37 @@ createApp({
                             loadedCount++;
                         });
                     }
+
                     if (loadedCount > 0) {
                         this.saveData();
                         this.renderMarkers();
 
-                        // 🌟 修复：完美自动展开并聚焦到第一个文件夹
-                        const firstFolder = Object.keys(imported)[0];
+                        // 提取合并后的第一个文件夹
+                        const firstFolder = Object.keys(this.folders)[0];
                         if (firstFolder) {
-                            // 加 300ms 延迟，确保 Vue 列表渲染完毕且地图容器尺寸就绪
-                            setTimeout(() => {
-                                this.activeFolder = null; // 先重置状态，防止触发 Toggle 收起逻辑
-                                this.focusFolder(firstFolder); // 执行展开和地图聚焦
-                            }, 300);
+                            // 1. 展开左侧列表
+                            this.activeFolder = firstFolder;
+
+                            // 2. 筛选出该文件夹下带有有效坐标的记录
+                            const validBirds = this.folders[firstFolder].filter(b => b.lng !== null && b.lat !== null);
+
+                            if (validBirds.length > 0) {
+                                const lats = validBirds.map(b => b.lat);
+                                const lngs = validBirds.map(b => b.lng);
+                                const bounds = [
+                                    [Math.min(...lats), Math.min(...lngs)],
+                                    [Math.max(...lats), Math.max(...lngs)]
+                                ];
+
+                                // 🌟 核心修复：加点延迟，并且禁用 animate 动画，强行打断底层的地图初始化动作
+                                setTimeout(() => {
+                                    this._map.fitBounds(bounds, { padding: [50, 50], animate: false });
+                                }, 400);
+                            }
                         }
                     }
                 }
             } catch(e) {
-                // 找不到文件或没传文件，静默失败即可
                 console.log("未检测到云端 data.json，跳过自动加载。");
             }
         },
